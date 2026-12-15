@@ -1,4 +1,4 @@
-# Mawid Events API
+# Evendra-API
 
 A REST API for managing users, events, and event bookings. The service is built with Node.js, TypeScript, Express, PostgreSQL, and Prisma.
 
