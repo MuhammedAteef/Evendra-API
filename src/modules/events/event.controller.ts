@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import * as eventService from "./event.service";
+import { AppError } from "../../utils/AppError.js";
 
 export const getEvents = async (req: Request, res: Response, next: NextFunction ): Promise<void> => {
     try {
@@ -27,7 +28,10 @@ export const getEventById = async (req: Request, res: Response, next: NextFuncti
 
 export const createEvent = async (req: Request, res: Response, next: NextFunction ): Promise<void> => {
     try {
-        const event = await eventService.createEvent(req.body);
+        if (!req.user) {
+            throw new AppError("Unauthorized", 401);
+        }
+        const event = await eventService.createEvent(req.body, req.user.id);
         res.status(201).json({ success: true, data: event });
     } catch (error) {
         next(error);

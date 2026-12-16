@@ -7,46 +7,80 @@ datasource db {
   provider = "postgresql"
 }
 
-enum Role{
-    USER
-    ADMIN
+enum Role {
+  ATTENDEE
+  ORGANIZER
+  ADMIN
+}
+
+enum VerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 model User {
-  id        String   @id @default(uuid()) @db.Uuid
+  id        String      @id @default(uuid()) @db.Uuid
   name      String
-  email     String   @unique
+  email     String      @unique
   password  String
-  isActive  Boolean  @default(true) 
-  role      Role     @default(USER)
+  isActive  Boolean     @default(true)
+  role      Role        @default(ATTENDEE)
+  organizer Organizer?
+  sessions  Session[]
   bookings  Booking[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
 }
 
-model Event{
-  id          String   @id @default(uuid()) @db.Uuid
-  title        String
+model Organizer {
+  id                 String             @id @default(uuid()) @db.Uuid
+  userId             String             @unique @db.Uuid
+  organizationName   String
+  phone              String?
+  description        String?
+  website            String?
+  verificationStatus VerificationStatus @default(PENDING)
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events             Event[]
+}
+
+model Event {
+  id          String    @id @default(uuid()) @db.Uuid
+  title       String
   description String
   location    String
-  isActive    Boolean  @default(true)
+  isActive    Boolean   @default(true)
+  organizerId String    @db.Uuid
+  organizer   Organizer @relation(fields: [organizerId], references: [id], onDelete: Restrict)
   bookings    Booking[]
   date        DateTime
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@unique([title, date, location])
+  @@index([organizerId])
 }
 
-model Booking{
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String   @db.Uuid
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Booking {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @db.Uuid
   user      User     @relation(fields: [userId], references: [id])
   eventId   String   @db.Uuid
-  event     Event    @relation(fields: [eventId], references: [id]) 
+  event     Event    @relation(fields: [eventId], references: [id])
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt   
+  updatedAt DateTime @updatedAt
 
-  @@unique([userId,eventId])
+  @@unique([userId, eventId])
 }

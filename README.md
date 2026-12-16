@@ -9,6 +9,8 @@ A REST API for managing users, events, and event bookings. The service is built 
 - List bookings by user or event
 - Validate request bodies with Zod
 - Hash user passwords before storing them
+- Authenticate attendees and organizers with revocable, cookie-backed sessions
+- Maintain organizer profiles and associate events with their creators
 - Paginate list endpoints
 
 ## Technology
@@ -38,11 +40,15 @@ Copy `.env.example` to `.env`, then set the values for your environment:
 ```dotenv
 PORT=PORT_NUMBER
 CONNECTION_STRING="postgresql://USER:PASSWORD@HOST:5432/DATABASE?schema=public"
+CLIENT_URL="http://localhost:3000"
+DEFAULT_ADMIN_NAME="Platform Admin"
+DEFAULT_ADMIN_EMAIL="admin@example.com"
+DEFAULT_ADMIN_PASSWORD="use-a-unique-password"
 ```
 
-`CONNECTION_STRING` is used by the Prisma PostgreSQL adapter. `PORT` is the port the HTTP server listens on.
+`CONNECTION_STRING` is used by the Prisma PostgreSQL adapter. `PORT` is the port the HTTP server listens on. `CLIENT_URL` is the optional browser client origin allowed to make credentialed CORS requests. On startup, the API checks whether an `ADMIN` user already exists. If not, it creates one using the `DEFAULT_ADMIN_*` values; Keep these credentials private and change/remove them after bootstrapping.
 
-Create the database schema using the Prisma schema in `prisma/schema.prisma` and the migration history in `prisma/migrations/`. The initial SQL migration is `prisma/migrations/20261214152740_init/migration.sql`.
+Apply the migrations in `prisma/migrations/` to create or update the database. The organizer migration requires existing events (if any) to be assigned to organizer profiles before it can be applied.
 
 ### Run the API
 
@@ -61,55 +67,68 @@ The API base URL is `http://localhost:PORT`.
 
 ## Database structure
 
-The database has three tables: `User`, `Event`, and `Booking`. UUIDs identify records.
+The database contains `User`, `Organizer`, `Session`, `Event`, and `Booking` tables. User, organizer, and event records use UUIDs; session IDs are CUID strings.
 
 ### `User`
 
-| Column | Type | Description |
-| --- | --- | --- |
-| `id` | UUID | Primary key, generated automatically |
-| `name` | String | User's name |
-| `email` | String | Required and unique |
-| `password` | String | Hashed password; never included in user API responses |
-| `isActive` | Boolean | Defaults to `true` |
-| `role` | `Role` enum | `USER` or `ADMIN`; defaults to `USER` |
-| `createdAt` | DateTime | Set when the record is created |
-| `updatedAt` | DateTime | Updated when the record changes |
+| Column      | Type        | Description                                                 |
+| ----------- | ----------- | ----------------------------------------------------------- |
+| `id`        | UUID        | Primary key, generated automatically                        |
+| `name`      | String      | User's name                                                 |
+| `email`     | String      | Required and unique                                         |
+| `password`  | String      | Hashed password; never included in user API responses       |
+| `isActive`  | Boolean     | Defaults to `true`                                          |
+| `role`      | `Role` enum | `ATTENDEE`, `ORGANIZER`, or `ADMIN`; defaults to `ATTENDEE` |
+| `createdAt` | DateTime    | Set when the record is created                              |
+| `updatedAt` | DateTime    | Updated when the record changes                             |
+
+### `Organizer`
+
+An organizer profile belongs to one user and stores its organization name, optional phone, description, and website, plus a verification status (`PENDING`, `APPROVED`, or `REJECTED`). A user's organizer profile is optional and unique.
 
 ### `Event`
 
-| Column | Type | Description |
-| --- | --- | --- |
-| `id` | UUID | Primary key, generated automatically |
-| `title` | String | Event title |
-| `description` | String | Event description |
-| `location` | String | Event location |
-| `date` | DateTime | Event date and time |
-| `isActive` | Boolean | Defaults to `true` |
-| `createdAt` | DateTime | Set when the record is created |
-| `updatedAt` | DateTime | Updated when the record changes |
+| Column        | Type     | Description                            |
+| ------------- | -------- | -------------------------------------- |
+| `id`          | UUID     | Primary key, generated automatically   |
+| `title`       | String   | Event title                            |
+| `description` | String   | Event description                      |
+| `location`    | String   | Event location                         |
+| `organizerId` | UUID     | Required foreign key to `Organizer.id` |
+| `date`        | DateTime | Event date and time                    |
+| `isActive`    | Boolean  | Defaults to `true`                     |
+| `createdAt`   | DateTime | Set when the record is created         |
+| `updatedAt`   | DateTime | Updated when the record changes        |
 
 The combination of `title`, `date`, and `location` must be unique.
 
+### `Session`
+
+Sessions store a unique SHA-256 hash of the authentication token, a user UUID, an expiry time, and a creation time. The raw token is only sent in an HttpOnly cookie and is never stored in the database.
+
 ### `Booking`
 
-| Column | Type | Description |
-| --- | --- | --- |
-| `id` | UUID | Primary key, generated automatically |
-| `userId` | UUID | Foreign key to `User.id` |
-| `eventId` | UUID | Foreign key to `Event.id` |
-| `createdAt` | DateTime | Set when the booking is created |
-| `updatedAt` | DateTime | Updated when the booking changes |
+| Column      | Type     | Description                          |
+| ----------- | -------- | ------------------------------------ |
+| `id`        | UUID     | Primary key, generated automatically |
+| `userId`    | UUID     | Foreign key to `User.id`             |
+| `eventId`   | UUID     | Foreign key to `Event.id`            |
+| `createdAt` | DateTime | Set when the booking is created      |
+| `updatedAt` | DateTime | Updated when the booking changes     |
 
 The pair (`userId`, `eventId`) must be unique, so a user can book a given event only once.
 
 ### Relationships
 
 ```text
+User 1 ─── 0..1 Organizer 1 ─── * Event
+User 1 ─── * Session
 User 1 ─── * Booking * ─── 1 Event
 ```
 
 - One user can have many bookings; each booking belongs to one user.
+- One user can have at most one organizer profile; an organizer can create many events.
+- A user can have multiple sessions. Deleting a user cascades to their sessions and organizer profile.
 - One event can have many bookings; each booking belongs to one event.
 - `Booking` is the join table that creates a many-to-many relationship between users and events.
 - The database foreign keys restrict deleting a user or event while bookings still reference it.
@@ -117,6 +136,36 @@ User 1 ─── * Booking * ─── 1 Event
 ## API reference
 
 All routes are under `/api`. Send and receive JSON.
+
+### Authentication — `/api/auth`
+
+| Method | Path                            | Description                                     |
+| ------ | ------------------------------- | ----------------------------------------------- |
+| `POST` | `/api/auth/register`            | Register an attendee                            |
+| `POST` | `/api/auth/organizers/register` | Register an organizer and profile               |
+| `POST` | `/api/auth/login`               | Log in as an attendee or organizer              |
+| `POST` | `/api/auth/logout`              | Revoke the current session and clear its cookie |
+
+Login sets a seven-day HttpOnly `session` cookie. In production it is Secure and uses `SameSite=Lax`. Browser clients making cross-origin requests must send credentials; configure `CLIENT_URL` to their exact origin. The session token is not returned in the response.
+
+### Organizers — `/api/organizers`
+
+| Method  | Path                         | Description                                |
+| ------- | ---------------------------- | ------------------------------------------ |
+| `GET`   | `/api/organizers/me`         | Get the authenticated organizer profile    |
+| `PATCH` | `/api/organizers/me`         | Update the authenticated organizer profile |
+| `GET`   | `/api/organizers/:id`        | Get a public organizer profile             |
+| `GET`   | `/api/organizers/:id/events` | List an organizer's events                 |
+
+The `/me` routes require an authenticated user with the `ORGANIZER` role. Public profiles do not expose user email or other private account fields. Verification status is not editable through profile updates.
+
+### Admins — `/api/admins`
+
+| Method  | Path                                      | Description                    |
+| ------- | ----------------------------------------- | ------------------------------ |
+| `PATCH` | `/api/admins/organizers/:id/verification` | Approve or reject an organizer |
+
+This route requires an authenticated `ADMIN` user. Send `{"verificationStatus":"APPROVED"}` or `{"verificationStatus":"REJECTED"}`. Only approved organizers can create events.
 
 ### Pagination
 
@@ -126,12 +175,12 @@ Example: `GET /api/events?pageSize=10&pageNumber=2`
 
 ### Users — `/api/users`
 
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/api/users` | List users |
-| `GET` | `/api/users/:id` | Get a user by UUID |
-| `POST` | `/api/users` | Create a user |
-| `PUT` | `/api/users/:id` | Update a user's name or active status |
+| Method   | Path             | Description                                             |
+| -------- | ---------------- | ------------------------------------------------------- |
+| `GET`    | `/api/users`     | List users                                              |
+| `GET`    | `/api/users/:id` | Get a user by UUID                                      |
+| `POST`   | `/api/users`     | Create a user                                           |
+| `PUT`    | `/api/users/:id` | Update a user's name or active status                   |
 | `DELETE` | `/api/users/:id` | Delete a user; returns `409` if bookings reference them |
 
 Create user body:
@@ -159,13 +208,13 @@ User responses omit the password and role.
 
 ### Events — `/api/events`
 
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/api/events` | List events |
-| `GET` | `/api/events/:id` | Get an event by UUID |
-| `POST` | `/api/events` | Create an event |
-| `PUT` | `/api/events/:id` | Update an event |
-| `DELETE` | `/api/events/:id` | Delete an event; returns `409` if bookings reference it |
+| Method   | Path              | Description                                               |
+| -------- | ----------------- | --------------------------------------------------------- |
+| `GET`    | `/api/events`     | List events                                               |
+| `GET`    | `/api/events/:id` | Get an event by UUID                                      |
+| `POST`   | `/api/events`     | Create an event (authenticated, approved organizers only) |
+| `PUT`    | `/api/events/:id` | Update an event                                           |
+| `DELETE` | `/api/events/:id` | Delete an event; returns `409` if bookings reference it   |
 
 Create event body:
 
@@ -184,15 +233,15 @@ The same fields are accepted for `PUT /api/events/:id`, all optional.
 
 ### Bookings — `/api/bookings`
 
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/api/bookings` | List bookings |
-| `GET` | `/api/bookings/:id` | Get a booking by UUID |
-| `GET` | `/api/bookings/user/:userId` | List bookings for a user, including event details |
-| `GET` | `/api/bookings/event/:eventId` | List bookings for an event, including user details |
-| `POST` | `/api/bookings` | Create a booking |
-| `PUT` | `/api/bookings/:id` | Change the user or event on a booking |
-| `DELETE` | `/api/bookings/:id` | Delete a booking |
+| Method   | Path                           | Description                                        |
+| -------- | ------------------------------ | -------------------------------------------------- |
+| `GET`    | `/api/bookings`                | List bookings                                      |
+| `GET`    | `/api/bookings/:id`            | Get a booking by UUID                              |
+| `GET`    | `/api/bookings/user/:userId`   | List bookings for a user, including event details  |
+| `GET`    | `/api/bookings/event/:eventId` | List bookings for an event, including user details |
+| `POST`   | `/api/bookings`                | Create a booking                                   |
+| `PUT`    | `/api/bookings/:id`            | Change the user or event on a booking              |
+| `DELETE` | `/api/bookings/:id`            | Delete a booking                                   |
 
 Create booking body:
 
@@ -225,12 +274,12 @@ Successful responses generally use a JSON object with `success: true` and a `dat
 }
 ```
 
-Validation errors return `400` with an `errors` array. Application errors return `success: false` and a `message`; common statuses include `400` for invalid input or duplicates, `401` when the authorization header is missing, `404` when a requested record is not found, and `409` when a user or event cannot be deleted because bookings still reference it. Unexpected errors return `500`.
+Validation errors return `400` with an `errors` array. Application errors return `success: false` and a `message`; common statuses include `400` for invalid input or duplicates, `401` for missing or invalid session cookies, `403` for insufficient role permissions, `404` when a requested record is not found, and `409` when a user or event cannot be deleted because bookings still reference it. Unexpected errors return `500`.
 
 ## Request workflow
 
 1. `src/server.ts` starts the Express app using `PORT`.
-2. `src/app.ts` configures JSON parsing, then applies the authorization-header middleware to all API routes.
+2. `src/app.ts` configures credentialed CORS, cookie parsing, and JSON parsing, then registers the API modules.
 3. The request is routed to the user, event, or booking module under `src/modules/`.
 4. Create and update routes validate request bodies with Zod schemas. Invalid bodies return `400`.
 5. Controllers call the corresponding service and shape the HTTP response.
@@ -250,6 +299,10 @@ src/
     users/          User routes, controllers, services, and validation
     events/         Event routes, controllers, services, and validation
     bookings/       Booking routes, controllers, services, and validation
+    auth/           Registration, login, logout, and session management
+    organizers/     Organizer profile and public event routes
+    admins/         Admin bootstrap and organizer verification
+  seeders/          Idempotent startup seeders
   app.ts            Express middleware and route registration
   server.ts         HTTP server entry point
 ```
