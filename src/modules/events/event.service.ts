@@ -39,7 +39,18 @@ export const getEventById = async (id: string) => {
     return existingEvent;
 }
 
-export const createEvent = async (eventData: CreateEventInput) => {
+export const createEvent = async (eventData: CreateEventInput, userId: string) => {
+    const organizer = await prisma.organizer.findUnique({
+        where: { userId },
+        select: { id: true, verificationStatus: true },
+    });
+
+    if (!organizer) {
+        throw new AppError("Organizer profile not found", 404);
+    }
+    if (organizer.verificationStatus !== "APPROVED") {
+        throw new AppError("Organizer must be approved before creating events", 403);
+    }
 
     const existingEvent = await checkEventExists({
         title_date_location: {
@@ -57,6 +68,7 @@ export const createEvent = async (eventData: CreateEventInput) => {
         data:{
             ...eventData,
             date: new Date(eventData.date),
+            organizerId: organizer.id,
         }
     });
 }
