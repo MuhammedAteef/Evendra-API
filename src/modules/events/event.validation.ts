@@ -14,6 +14,9 @@ export const createEventSchema = z.object({
         message: "Invalid date format",
     }),
     location: z.string().min(3).max(100),
+    category: z.string().trim().min(2).max(60).optional(),
+    capacity: z.number().int().positive().max(1000000).optional(),
+    status: z.enum(["DRAFT", "PUBLISHED", "CANCELLED"]).optional(),
 });
 
 export const updateEventSchema = z.object({
@@ -23,6 +26,10 @@ export const updateEventSchema = z.object({
         message: "Invalid date format",
     }).optional(),
     location: z.string().min(3).max(100).optional(),
+    category: z.string().trim().min(2).max(60).optional(),
+    capacity: z.number().int().positive().max(1000000).nullable().optional(),
+    status: z.enum(["DRAFT", "PUBLISHED", "CANCELLED"]).optional(),
+    isActive: z.boolean().optional(),
 });
 
 export type CreateEventInput = z.infer<typeof createEventSchema>;

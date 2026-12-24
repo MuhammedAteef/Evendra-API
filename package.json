@@ -6,13 +6,15 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "test": "node --import tsx --test src/services/ai/gemini.provider.test.ts src/modules/recommendations/similarity.test.ts src/modules/recommendations/recommendation.service.test.ts src/modules/recommendations/recommendation.routes.test.ts"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@google/genai": "^3.12.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@quixo3/prisma-session-store": "^3.1.21",

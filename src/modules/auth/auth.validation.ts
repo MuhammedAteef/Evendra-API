@@ -4,12 +4,15 @@ const credentialsSchema = {
     name: z.string().min(2).max(100),
     email: z.string().email(),
     password: z.string().min(8),
+    interests: z.array(z.string())
 };
 
 export const attendeeRegistrationSchema = z.object(credentialsSchema).strict();
 
 export const organizerRegistrationSchema = z.object({
-    ...credentialsSchema,
+    name: z.string().min(2).max(100),
+    email: z.string().email(),
+    password: z.string().min(8),
     organizationName: z.string().min(5).max(150),
     phone: z.string().max(30).optional(),
     description: z.string().max(1000).optional(),

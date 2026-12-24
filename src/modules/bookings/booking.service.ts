@@ -1,6 +1,8 @@
 import prisma from "../../config/database.js";
 import { AppError } from "../../utils/AppError.js";
-import { validateBookingEventId, validateBookingId, validateBookingUserId, type CreateBookingInput, type UpdateBookingInput} from "./booking.validation.js";
+import { validateBookingEventId, validateBookingId, validateBookingUserId, type CreateBookingInput, type UpdateBookingInput } from "./booking.validation.js";
+import { scheduleUserEmbeddingRefresh } from "../recommendations/embedding.service.js";
+import { invalidateUserRecommendationCache } from "../recommendations/recommendation.service.js";
 
 const bookingSelect = {
     id: true,
@@ -138,10 +140,24 @@ export const createBooking = async (data: CreateBookingInput) => {
             throw new AppError("User already has a booking for this event", 400);
         }
 
-        return tx.booking.create({
+        const created = await tx.booking.create({
             data,
             select: bookingSelect,
         });
+
+        await tx.recommendationActivity.create({
+            data: {
+                userId: data.userId,
+                eventId: data.eventId,
+                activityType: "BOOK",
+            },
+        });
+
+        return created;
+    }).then((booking) => {
+        invalidateUserRecommendationCache(data.userId);
+        scheduleUserEmbeddingRefresh(data.userId);
+        return booking;
     });
 };
 
@@ -211,8 +227,10 @@ export const deleteBooking = async (id: string) => {
         throw new AppError("Booking not found", 404);
     }
 
-    return await prisma.booking.delete({
-        where: { id },
-        select: bookingSelect,
-    });
+    const deleted = await prisma.booking.delete({ where: { id } });
+
+    invalidateUserRecommendationCache(deleted.userId);
+    scheduleUserEmbeddingRefresh(deleted.userId);
+
+    return deleted;
 };
