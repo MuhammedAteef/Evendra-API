@@ -19,18 +19,43 @@ enum VerificationStatus {
   REJECTED
 }
 
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+}
+
+enum EmbeddingStatus {
+  PENDING
+  READY
+  FAILED
+  SKIPPED
+}
+
+enum ActivityType {
+  VIEW
+  SAVE
+  BOOK
+  RECOMMENDATION_CLICK
+}
+
 model User {
-  id        String      @id @default(uuid()) @db.Uuid
-  name      String
-  email     String      @unique
-  password  String
-  isActive  Boolean     @default(true)
-  role      Role        @default(ATTENDEE)
-  organizer Organizer?
-  sessions  Session[]
-  bookings  Booking[]
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
+  id                               String                   @id @default(uuid()) @db.Uuid
+  name                             String
+  email                            String                   @unique
+  password                         String
+  isActive                         Boolean                  @default(true)
+  role                             Role                     @default(ATTENDEE)
+  interests                        String[]                 @default([])
+  recommendationEmbedding          Json?
+  recommendationEmbeddingUpdatedAt DateTime?
+  recommendationEmbeddingStatus    EmbeddingStatus          @default(PENDING)
+  organizer                        Organizer?
+  sessions                         Session[]
+  bookings                         Booking[]
+  activities                       RecommendationActivity[]
+  createdAt                        DateTime                 @default(now())
+  updatedAt                        DateTime                 @updatedAt
 }
 
 model Organizer {
@@ -46,20 +71,46 @@ model Organizer {
 }
 
 model Event {
-  id          String    @id @default(uuid()) @db.Uuid
-  title       String
-  description String
-  location    String
-  isActive    Boolean   @default(true)
-  organizerId String    @db.Uuid
-  organizer   Organizer @relation(fields: [organizerId], references: [id], onDelete: Restrict)
-  bookings    Booking[]
-  date        DateTime
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id                 String                   @id @default(uuid()) @db.Uuid
+  title              String
+  description        String
+  location           String
+  category           String                   @default("General")
+  capacity           Int?
+  status             EventStatus              @default(PUBLISHED)
+  isActive           Boolean                  @default(true)
+  embedding          Json?
+  embeddingUpdatedAt DateTime?
+  embeddingStatus    EmbeddingStatus          @default(PENDING)
+  embeddingRetries   Int                      @default(0)
+  embeddingLastError String?
+  organizerId        String                   @db.Uuid
+  organizer          Organizer                @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  bookings           Booking[]
+  activities         RecommendationActivity[]
+  date               DateTime
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
 
   @@unique([title, date, location])
   @@index([organizerId])
+  @@index([status, isActive, date])
+  @@index([category])
+  @@index([embeddingStatus])
+}
+
+model RecommendationActivity {
+  id           String       @id @default(uuid()) @db.Uuid
+  userId       String       @db.Uuid
+  eventId      String       @db.Uuid
+  activityType ActivityType
+  createdAt    DateTime     @default(now())
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event        Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([eventId, activityType])
+  @@index([userId, eventId, activityType])
 }
 
 model Session {

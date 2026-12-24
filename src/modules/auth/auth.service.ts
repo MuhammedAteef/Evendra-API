@@ -3,7 +3,7 @@ import { Prisma as PrismaRuntime } from "../../generated/prisma/client.js";
 import prisma from "../../config/database.js";
 import { AppError } from "../../utils/AppError.js";
 import { createSessionToken, hashSessionToken, SESSION_DURATION_MS } from "../../utils/session.js";
-import type { AttendeeRegistrationInput, LoginInput, OrganizerRegistrationInput} from "./auth.validation.js";
+import type { AttendeeRegistrationInput, LoginInput, OrganizerRegistrationInput } from "./auth.validation.js";
 
 const safeUserSelect = {
     id: true,
@@ -31,6 +31,7 @@ export const registerAttendee = async (data: AttendeeRegistrationInput) => {
                 email: data.email,
                 password: await bcrypt.hash(data.password, 12),
                 role: "ATTENDEE",
+                interests: data.interests
             },
             select: safeUserSelect,
         });

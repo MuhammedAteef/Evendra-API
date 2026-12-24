@@ -4,11 +4,19 @@ import { Prisma as PrismaRuntime } from "../../generated/prisma/client.js";
 import { AppError } from "../../utils/AppError.js";
 import type {CreateEventInput, UpdateEventInput} from "./event.validation.js";
 import { validateEventId } from "./event.validation.js";
+import {
+    hasEventEmbeddingContentChanged,
+    scheduleEventEmbeddingGeneration,
+} from "../recommendations/embedding.service.js";
+import { clearRecommendationCache } from "../recommendations/recommendation.service.js";
 
 const eventSelect = {
     id: true,
     title: true,
     description: true,
+    category: true,
+    capacity: true,
+    status: true,
     date: true,
     location: true,
     createdAt: true,
@@ -64,13 +72,21 @@ export const createEvent = async (eventData: CreateEventInput, userId: string) =
         throw new AppError("Event with this details already exists", 400);
     }
 
-    return await prisma.event.create({
+    const createdEvent = await prisma.event.create({
         data:{
             ...eventData,
             date: new Date(eventData.date),
             organizerId: organizer.id,
-        }
+        },
+        select: eventSelect,
     });
+
+    if (createdEvent.status !== "CANCELLED" && createdEvent.isActive) {
+        scheduleEventEmbeddingGeneration(createdEvent.id);
+    }
+    clearRecommendationCache();
+
+    return createdEvent;
 }
 
 export const updateEvent = async (id: string, eventData: UpdateEventInput) => {
@@ -96,14 +112,22 @@ export const updateEvent = async (id: string, eventData: UpdateEventInput) => {
         throw new AppError("An event with these details already exists", 400);
     }
 
-    return await prisma.event.update({
+    const updatedEvent = await prisma.event.update({
         where: { id },
         data: {
             ...eventData,
+            ...(eventData.date ? { date: new Date(eventData.date) } : {}),
             updatedAt: new Date(),
         },
         select: eventSelect
     });
+
+    if (hasEventEmbeddingContentChanged(existingEvent, eventData)) {
+        scheduleEventEmbeddingGeneration(updatedEvent.id);
+    }
+    clearRecommendationCache();
+
+    return updatedEvent;
 }
 
 export const deleteEvent = async (id: string) => {
@@ -116,9 +140,12 @@ export const deleteEvent = async (id: string) => {
     }
 
     try {
-        return await prisma.event.delete({
+        const deletedEvent = await prisma.event.delete({
             where: { id },
+            select: eventSelect,
         });
+        clearRecommendationCache();
+        return deletedEvent;
     } catch (error) {
         if (error instanceof PrismaRuntime.PrismaClientKnownRequestError && error.code === "P2003") {
             throw new AppError("Cannot delete event because bookings are associated with this event", 409);

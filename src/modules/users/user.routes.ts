@@ -9,12 +9,10 @@ router.get("/", userController.getUsers);
 
 router.get("/:id", userController.getUserById);
 
-router.post("/", validate(createUserSchema), userController.createUser);
-
 router.put("/:id", validate(updateUserSchema), userController.updateUser);
 
 router.delete("/:id", userController.deleteUser);
 
 export default router;
 
-    
+
